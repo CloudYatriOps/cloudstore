@@ -25,7 +25,7 @@ sudo pacman -S fuse3 curl unzip python
 ## Step 1: Clone the Repository
 
 ```bash
-git clone https://github.com/kpstack/cloudstore.git
+git clone https://github.com/CloudYatriOps/cloudstore.git
 cd cloudstore
 ```
 

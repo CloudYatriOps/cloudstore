@@ -1,6 +1,6 @@
 # GitHub Setup, Branch Protection & CI Workflow
 
-Repository: **`https://github.com/kpstack/cloudstore`** (public, default branch `main`, MIT License).
+Repository: **`https://github.com/CloudYatriOps/cloudstore`** (public, default branch `main`, MIT License).
 
 ## Cross-Platform GitHub Actions CI
 
@@ -28,7 +28,7 @@ For a solo-owner repository, `main` uses PR-only merging with **required CI chec
 Once you have a trusted external reviewer, turn on 1 approving review + stale review dismissal + last-push approval:
 
 ```bash
-gh api -X PUT repos/kpstack/cloudstore/branches/main/protection/required_pull_request_reviews \
+gh api -X PUT repos/CloudYatriOps/cloudstore/branches/main/protection/required_pull_request_reviews \
   -f dismiss_stale_reviews=true \
   -f require_last_push_approval=true \
   -F required_approving_review_count=1
@@ -49,5 +49,5 @@ python3 cloudstore.py github-pr --title "Describe change" --body "Test summary"
 
 Inspect live repository and protection status anytime:
 ```bash
-python3 cloudstore.py github-status --repo kpstack/cloudstore
+python3 cloudstore.py github-status --repo CloudYatriOps/cloudstore
 ```
