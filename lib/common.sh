@@ -31,6 +31,7 @@ load_config() {
   REMOTE_ROOT="MacStorage"
   PRIMARY_ALIAS="cloudprimary"
   MOUNT_POINT="${HOME}/CloudDrive"
+  MOUNT_MODE="auto"
   VOLUME_NAME="CloudDrive"
   TRASH_SUBDIR=".cloudstore-trash"
   RCLONE_BIN="${HOME}/.local/bin/rclone"
@@ -82,13 +83,92 @@ load_config() {
   mkdir -p "$STATE_DIR" "$VFS_CACHE_DIR" "$LOG_DIR"
 }
 
+# Platform helpers (macOS vs Linux)
+is_macos() { [ "$(uname -s)" = "Darwin" ]; }
+is_linux() { [ "$(uname -s)" = "Linux" ]; }
+
+# Resolve effective mount mode: nfsmount (macOS default) or fuse (Linux default)
+resolve_mount_mode() {
+  local mode="${MOUNT_MODE:-auto}"
+  if [ "$mode" = "auto" ]; then
+    if is_macos; then
+      echo "nfsmount"
+    else
+      echo "fuse"
+    fi
+  else
+    echo "$mode"
+  fi
+}
+
+# Portable file size in bytes (macOS stat -f%z vs Linux stat -c%s)
+file_size_bytes() {
+  local f="$1"
+  if is_macos; then
+    stat -f%z "$f" 2>/dev/null
+  else
+    stat -c%s "$f" 2>/dev/null
+  fi
+}
+
+# Portable octal file permissions (macOS stat -f%Lp vs Linux stat -c%a)
+file_mode_octal() {
+  local f="$1"
+  if is_macos; then
+    stat -f%Lp "$f" 2>/dev/null || echo unknown
+  else
+    stat -c%a "$f" 2>/dev/null || echo unknown
+  fi
+}
+
+# Portable MD5 hash helper
+file_md5() {
+  local f="$1"
+  if command -v md5 >/dev/null 2>&1; then
+    md5 -q "$f" 2>/dev/null || true
+  elif command -v md5sum >/dev/null 2>&1; then
+    md5sum "$f" 2>/dev/null | awk '{print $1}' || true
+  fi
+}
+
+# Portable unmount helper (normal or force/lazy)
+unmount_path() {
+  local mp="$1"
+  local force="${2:-false}"
+  if is_macos; then
+    if [ "$force" = "true" ]; then
+      /sbin/umount -f "$mp" 2>/dev/null || /usr/sbin/diskutil unmount force "$mp" 2>/dev/null || true
+    else
+      /sbin/umount "$mp"
+    fi
+  else
+    if [ "$force" = "true" ]; then
+      if command -v fusermount3 >/dev/null 2>&1; then
+        fusermount3 -uz "$mp" 2>/dev/null || umount -l "$mp" 2>/dev/null || true
+      elif command -v fusermount >/dev/null 2>&1; then
+        fusermount -uz "$mp" 2>/dev/null || umount -l "$mp" 2>/dev/null || true
+      else
+        umount -l "$mp" 2>/dev/null || true
+      fi
+    else
+      if command -v fusermount3 >/dev/null 2>&1; then
+        fusermount3 -u "$mp" 2>/dev/null || umount "$mp"
+      elif command -v fusermount >/dev/null 2>&1; then
+        fusermount -u "$mp" 2>/dev/null || umount "$mp"
+      else
+        umount "$mp"
+      fi
+    fi
+  fi
+}
+
 rotate_log() {
   local file="$1"
   local max_bytes="${LOG_MAX_BYTES:-10485760}"
   local keep="${LOG_KEEP_FILES:-3}"
   [ -f "$file" ] || return 0
   local size
-  size="$(stat -f%z "$file" 2>/dev/null || echo 0)"
+  size="$(file_size_bytes "$file" || echo 0)"
   if [ "$size" -ge "$max_bytes" ]; then
     local i="$keep"
     while [ "$i" -gt 1 ]; do
@@ -251,22 +331,36 @@ check_free_space() {
   return 0
 }
 
-# Detect if a path is currently an active mount point (NFS or otherwise)
+# Detect if a path is currently an active mount point (NFS or FUSE, macOS or Linux)
 is_mounted() {
   local mp="$1"
   [ -n "$mp" ] || return 1
   local norm="${mp%/}"
-  # Resolve macOS symlinks like /var -> /private/var or /tmp -> /private/tmp
+  # Resolve symlinks like macOS /var -> /private/var or /tmp -> /private/tmp
   local canon="$norm"
   if [ -d "$norm" ]; then
     canon="$(cd "$norm" 2>/dev/null && pwd -P || echo "$norm")"
   fi
-  /sbin/mount | awk -v m1="$norm" -v m2="$canon" '
+  if is_linux && [ -r /proc/mounts ]; then
+    awk -v m1="$norm" -v m2="$canon" '
+      {
+        p = $2
+        gsub(/\\040/, " ", p)
+        if (p == m1 || p == m2) found = 1
+      }
+      END { exit (found ? 0 : 1) }
+    ' /proc/mounts
+    return $?
+  fi
+  local mount_cmd="/sbin/mount"
+  [ -x "$mount_cmd" ] || mount_cmd="mount"
+  "$mount_cmd" | awk -v m1="$norm" -v m2="$canon" '
     {
       idx = index($0, " on ")
       if (idx > 0) {
         rest = substr($0, idx + 4)
         pidx = index(rest, " (")
+        if (pidx == 0) pidx = index(rest, " type ")
         if (pidx > 0) {
           mp = substr(rest, 1, pidx - 1)
           if (mp == m1 || mp == m2) found = 1

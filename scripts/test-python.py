@@ -181,10 +181,15 @@ class TestCloudstoreCLI(unittest.TestCase):
         self.assertTrue(self.rclone_conf.exists())
 
     def test_github_pr_refuses_main_branch(self) -> None:
-        # In current repo (or temp repo on main), github-pr must refuse main
+        # Must refuse running on protected main branch (or outside git)
         res = self.run_py("github-pr", "--title", "test", "--dry-run")
-        # Either "Not inside a git repository" or "Refusing to open a PR directly from protected branch 'main'"
         self.assertNotEqual(res.returncode, 0)
+
+    def test_cross_platform_mount_mode_detection(self) -> None:
+        self.assertEqual(cloudstore.effective_mount_mode({"MOUNT_MODE": "auto"}, "Darwin"), "nfsmount")
+        self.assertEqual(cloudstore.effective_mount_mode({"MOUNT_MODE": "auto"}, "Linux"), "fuse")
+        self.assertEqual(cloudstore.effective_mount_mode({"MOUNT_MODE": "fuse"}, "Darwin"), "fuse")
+        self.assertEqual(cloudstore.effective_mount_mode({"MOUNT_MODE": "nfsmount"}, "Linux"), "nfsmount")
 
 
 if __name__ == "__main__":

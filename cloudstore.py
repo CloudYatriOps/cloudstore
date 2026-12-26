@@ -22,7 +22,11 @@ import urllib.request
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-REPO_NAME = "cloudstore-macos"
+REPO_NAME = "cloudstore"
+DEFAULT_REPO_DESC = (
+    "Cross-platform cloud storage toolkit using rclone, with on-demand access, "
+    "caching, safe offloading and provider-independent migration."
+)
 TOOLKIT_ROOT = Path(__file__).resolve().parent
 CLI_BIN = TOOLKIT_ROOT / "bin" / "cloudstore"
 SCRIPTS_DIR = TOOLKIT_ROOT / "scripts"
@@ -31,6 +35,9 @@ DEFAULT_USER_CONF = Path.home() / ".config" / "cloudstore" / "cloud-storage.conf
 DEFAULT_RCLONE_BIN = Path.home() / ".local" / "bin" / "rclone"
 DEFAULT_LAUNCHAGENT = (
     Path.home() / "Library" / "LaunchAgents" / "com.local.cloudstorage.mount.plist"
+)
+DEFAULT_SYSTEMD_UNIT = (
+    Path.home() / ".config" / "systemd" / "user" / "cloudstore-mount.service"
 )
 
 SIZE_RE = re.compile(r"^\d+(\.\d+)?[KMGTP]i?[B]?$", re.IGNORECASE)
@@ -47,6 +54,7 @@ PASSTHROUGH_COMMANDS = (
     "switch-provider",
     "cache",
     "logs",
+    "service",
     "launchagent",
     "test",
 )
@@ -176,8 +184,51 @@ def file_mode_octal(path: Path) -> str:
 def detect_platform() -> Tuple[str, str, str]:
     sys_name = platform.system()
     arch = platform.machine()
-    mac_ver = platform.mac_ver()[0] if sys_name == "Darwin" else ""
-    return sys_name, mac_ver, arch
+    if sys_name == "Darwin":
+        return sys_name, platform.mac_ver()[0], arch
+    if sys_name == "Linux":
+        os_release = Path("/etc/os-release")
+        distro = "Linux"
+        if os_release.is_file():
+            for line in os_release.read_text(encoding="utf-8", errors="ignore").splitlines():
+                if line.startswith("PRETTY_NAME="):
+                    distro = line.split("=", 1)[1].strip().strip('"')
+                    break
+        return sys_name, distro, arch
+    return sys_name, "", arch
+
+
+def effective_mount_mode(cfg: Dict[str, str], sys_name: str) -> str:
+    raw = cfg.get("MOUNT_MODE", "auto").strip().lower()
+    if raw == "auto":
+        return "nfsmount" if sys_name == "Darwin" else "fuse"
+    return raw
+
+
+def check_system_prereqs(sys_name: str) -> Tuple[List[str], List[str]]:
+    """Return (missing_required, install_hints) for the current OS."""
+    missing: List[str] = []
+    hints: List[str] = []
+    common = ["bash", "curl", "unzip"]
+    for t in common:
+        if shutil.which(t) is None:
+            missing.append(t)
+    if shutil.which("sha256sum") is None and shutil.which("shasum") is None:
+        missing.append("sha256sum/shasum")
+
+    if sys_name == "Darwin":
+        for t in ("plutil", "/sbin/mount_nfs", "/sbin/umount"):
+            if shutil.which(t) is None and not Path(t).is_file():
+                missing.append(t)
+        if missing:
+            hints.append("macOS built-in tools should already be present; verify PATH includes /sbin and /usr/bin.")
+    elif sys_name == "Linux":
+        if shutil.which("fusermount3") is None and shutil.which("fusermount") is None:
+            missing.append("fuse3 (fusermount3)")
+            hints.append("Ubuntu/Debian: sudo apt update && sudo apt install -y fuse3 curl unzip")
+            hints.append("Fedora/RHEL:   sudo dnf install -y fuse3 curl unzip")
+            hints.append("Arch Linux:    sudo pacman -S fuse3 curl unzip")
+    return missing, hints
 
 
 def is_valid_size_suffix(value: str) -> bool:
@@ -259,21 +310,25 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         checks.append({"name": name, "status": status, "detail": detail})
 
     # 1. Platform
-    sys_name, mac_ver, arch = detect_platform()
+    sys_name, os_ver, arch = detect_platform()
+    mount_mode = effective_mount_mode(cfg, sys_name)
     if sys_name == "Darwin":
-        add("platform", "OK", f"macOS {mac_ver} ({arch})")
+        add("platform", "OK", f"macOS {os_ver} ({arch}) — mount mode: {mount_mode}")
+    elif sys_name == "Linux":
+        add("platform", "OK", f"{os_ver} ({arch}) — mount mode: {mount_mode}")
     else:
-        add("platform", "WARN", f"{sys_name} ({arch}) — toolkit targets macOS")
+        add("platform", "WARN", f"{sys_name} ({arch}) — unsupported platform (targets macOS & Linux)")
 
     # 2. Required system tools
-    required_tools = ["bash", "curl", "unzip", "shasum", "plutil"]
-    if sys_name == "Darwin":
-        required_tools.extend(["/sbin/mount_nfs", "/sbin/umount"])
-    missing = [t for t in required_tools if shutil.which(t) is None and not Path(t).is_file()]
+    missing, hints = check_system_prereqs(sys_name)
     if missing:
-        add("system_tools", "FAIL", f"Missing required tools: {', '.join(missing)}")
+        detail = f"Missing required tools: {', '.join(missing)}"
+        if hints:
+            detail += f" | Hint: {hints[0]}"
+        add("system_tools", "FAIL", detail)
     else:
-        add("system_tools", "OK", "All required built-in tools present (no Homebrew needed)")
+        extra = "no Homebrew needed" if sys_name == "Darwin" else "FUSE3 + core tools present"
+        add("system_tools", "OK", f"All required tools present ({extra})")
 
     # 3. Bash 3.2 syntax check
     bash_files = [CLI_BIN] + sorted((TOOLKIT_ROOT / "lib").glob("*.sh")) + sorted(SCRIPTS_DIR.glob("*.sh"))
@@ -318,10 +373,16 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     # 6. Localhost-only bindings (security)
     nfs_addr = cfg.get("NFS_BIND_ADDR", "127.0.0.1:0")
     rc_addr = cfg.get("RC_ADDR", "127.0.0.1:5572")
-    if is_loopback(nfs_addr) and is_loopback(rc_addr):
-        add("loopback_binding", "OK", f"NFS={nfs_addr}, RC={rc_addr} (localhost-only)")
+    if mount_mode == "nfsmount":
+        if is_loopback(nfs_addr) and is_loopback(rc_addr):
+            add("loopback_binding", "OK", f"NFS={nfs_addr}, RC={rc_addr} (localhost-only)")
+        else:
+            add("loopback_binding", "FAIL", f"Non-loopback binding detected: NFS={nfs_addr}, RC={rc_addr}")
     else:
-        add("loopback_binding", "FAIL", f"Non-loopback binding detected: NFS={nfs_addr}, RC={rc_addr}")
+        if is_loopback(rc_addr):
+            add("loopback_binding", "OK", f"FUSE mount (no NFS socket), RC={rc_addr} (localhost-only)")
+        else:
+            add("loopback_binding", "FAIL", f"Non-loopback RC binding detected: RC={rc_addr}")
 
     # 7. Free SSD space
     cache_dir = Path(cfg.get("VFS_CACHE_DIR", str(Path.home() / ".local/state/cloudstore/vfs-cache")))
@@ -374,12 +435,20 @@ def cmd_doctor(args: argparse.Namespace) -> int:
                     pass
     add("dirty_cache", "OK" if dirty_count == 0 else "WARN", f"{dirty_count} un-uploaded (dirty) cached file(s)")
 
-    # 11. LaunchAgent lint check
-    if DEFAULT_LAUNCHAGENT.is_file():
-        lint = run_cmd(["/usr/bin/plutil", "-lint", str(DEFAULT_LAUNCHAGENT)], capture=True)
-        add("launchagent", "OK" if lint.returncode == 0 else "FAIL", f"{DEFAULT_LAUNCHAGENT} ({'valid' if lint.returncode == 0 else 'invalid'})")
+    # 11. Platform-native startup service check
+    if sys_name == "Darwin":
+        if DEFAULT_LAUNCHAGENT.is_file():
+            lint = run_cmd(["/usr/bin/plutil", "-lint", str(DEFAULT_LAUNCHAGENT)], capture=True)
+            add("startup_service", "OK" if lint.returncode == 0 else "FAIL", f"LaunchAgent {DEFAULT_LAUNCHAGENT} ({'valid' if lint.returncode == 0 else 'invalid'})")
+        else:
+            add("startup_service", "WARN", "macOS LaunchAgent not installed (optional: python3 cloudstore.py service install)")
+    elif sys_name == "Linux":
+        if DEFAULT_SYSTEMD_UNIT.is_file():
+            add("startup_service", "OK", f"systemd user unit {DEFAULT_SYSTEMD_UNIT} installed")
+        else:
+            add("startup_service", "WARN", "Linux systemd user unit not installed (optional: python3 cloudstore.py service install)")
     else:
-        add("launchagent", "WARN", "Not installed (optional: python3 cloudstore.py setup)")
+        add("startup_service", "WARN", "Startup service check unavailable for this OS")
 
     has_fail = any(c["status"] == "FAIL" for c in checks)
     if args.json:
@@ -398,19 +467,20 @@ def cmd_setup(args: argparse.Namespace) -> int:
     non_int = args.non_interactive
     conf_path = Path(args.config).expanduser() if args.config else DEFAULT_USER_CONF
 
-    # Step 1: Detect macOS & CPU
-    sys_name, mac_ver, arch = detect_platform()
-    print(f"[1/11] Platform detected: {sys_name} {mac_ver} ({arch})")
-    if sys_name != "Darwin":
-        print("       WARNING: This toolkit targets macOS. Setup will continue in limited mode.")
+    # Step 1: Detect OS & CPU
+    sys_name, os_ver, arch = detect_platform()
+    print(f"[1/11] Platform detected: {sys_name} — {os_ver} ({arch})")
+    if sys_name not in ("Darwin", "Linux"):
+        print("       WARNING: This toolkit officially targets macOS and Linux.")
 
-    # Step 2: Check disk space & prerequisites
+    # Step 2: Check disk space & OS-specific prerequisites
     avail_mb = free_disk_mb(Path.home())
     print(f"[2/11] Local free SSD space: {avail_mb} MiB")
-    req_tools = ["bash", "curl", "unzip", "shasum", "plutil"]
-    missing = [t for t in req_tools if shutil.which(t) is None]
+    missing, hints = check_system_prereqs(sys_name)
     if missing:
-        print(f"ERROR: Missing required tools: {', '.join(missing)}", file=sys.stderr)
+        print(f"ERROR: Missing required prerequisites: {', '.join(missing)}", file=sys.stderr)
+        for h in hints:
+            print(f"       {h}", file=sys.stderr)
         return 1
     if avail_mb < 256:
         print("ERROR: Less than 256 MiB free SSD space. Free space before setup.", file=sys.stderr)
@@ -479,13 +549,17 @@ def cmd_setup(args: argparse.Namespace) -> int:
     else:
         print("       Deferred alias creation until remote is configured.")
 
-    # Step 7: Mount path & loopback NFS check
+    # Step 7: Mount path, backend mode & loopback check
     mount_point_str = prompt_with_default("[7/11] Local mount point", str(mount_point), non_int)
     Path(mount_point_str).expanduser().mkdir(parents=True, exist_ok=True)
+    mount_mode = effective_mount_mode(cfg, sys_name)
     nfs_addr = cfg.get("NFS_BIND_ADDR", "127.0.0.1:0")
     if not is_loopback(nfs_addr):
         nfs_addr = "127.0.0.1:0"
-    print(f"       Mount point: {mount_point_str} (NFS bind: {nfs_addr}, localhost-only)")
+    if mount_mode == "nfsmount":
+        print(f"       Mount point: {mount_point_str} (mode: nfsmount, NFS bind: {nfs_addr} localhost-only)")
+    else:
+        print(f"       Mount point: {mount_point_str} (mode: fuse / FUSE3)")
 
     # Step 8: Cache & free-space reserve configuration
     cache_max = args.cache_max_size or prompt_with_default(
@@ -524,15 +598,16 @@ def cmd_setup(args: argparse.Namespace) -> int:
     )
     print(f"       Saved settings to {conf_path}")
 
-    # Step 9: Auto-mount LaunchAgent
-    print("[9/11] Automatic mount at login (single LaunchAgent)")
+    # Step 9: Auto-mount startup service (LaunchAgent on macOS, systemd user unit on Linux)
+    svc_label = "macOS LaunchAgent" if sys_name == "Darwin" else "Linux systemd user service"
+    print(f"[9/11] Automatic mount at login ({svc_label})")
     if args.skip_launchagent:
         print("       Skipped (--skip-launchagent).")
     elif remote_exists(DEFAULT_RCLONE_BIN, rclone_conf, provider_remote):
-        if prompt_yes_no("       Install/update LaunchAgent now?", False, non_int):
-            run_cli(["launchagent", "install"], conf_path=conf_path)
+        if prompt_yes_no(f"       Install/update {svc_label} now?", False, non_int):
+            run_cli(["service", "install"], conf_path=conf_path)
         else:
-            print("       Skipped. Install later with: python3 cloudstore.py launchagent install")
+            print("       Skipped. Install later with: python3 cloudstore.py service install")
     else:
         print("       Deferred until remote is configured.")
 
@@ -607,11 +682,14 @@ def cmd_uninstall(args: argparse.Namespace) -> int:
             print("ERROR: Unmount refused (pending uploads?). Wait for uploads to complete first.", file=sys.stderr)
             return res.returncode
 
-    # 2. Remove LaunchAgent
-    if DEFAULT_LAUNCHAGENT.is_file():
-        run_cli(["launchagent", "uninstall"], conf_path=conf_path)
+    # 2. Remove platform-native startup service (LaunchAgent or systemd user unit)
+    sys_name, _, _ = detect_platform()
+    if sys_name == "Darwin" and DEFAULT_LAUNCHAGENT.is_file():
+        run_cli(["service", "uninstall"], conf_path=conf_path)
+    elif sys_name == "Linux" and DEFAULT_SYSTEMD_UNIT.is_file():
+        run_cli(["service", "uninstall"], conf_path=conf_path)
     else:
-        print("LaunchAgent not installed.")
+        print("Startup service not installed.")
 
     # 3. Safely purge clean VFS cache (blocks if dirty files exist!)
     purge_res = run_cli(["cache", "purge"], conf_path=conf_path)
@@ -686,8 +764,8 @@ def cmd_github_init(args: argparse.Namespace) -> int:
             return 1
 
     name = args.name or REPO_NAME
-    desc = args.description or "Homebrew-free Google Drive / cloud NFS virtual disk toolkit for macOS (rclone, Bash 3.2, Python)"
-    topics = [t.strip() for t in (args.topics or "macos,rclone,google-drive,cloud-storage,backup,storage-management").split(",") if t.strip()]
+    desc = args.description or DEFAULT_REPO_DESC
+    topics = [t.strip() for t in (args.topics or "macos,linux,rclone,google-drive,cloud-storage,backup,storage-management").split(",") if t.strip()]
 
     if args.dry_run:
         print(f"DRY RUN: Would create PUBLIC GitHub repo '{name}'")

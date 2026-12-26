@@ -41,6 +41,7 @@ VALID_CLI_SUBCMDS = {
     "restore",
     "migrate",
     "switch-provider",
+    "service",
     "launchagent",
     "test",
     "logs",

@@ -16,11 +16,13 @@ Usage:
 Setup & Service:
   install-rclone                 Install checksum-verified rclone (no Homebrew)
   setup                          Interactive bootstrap (config, OAuth, alias, optional LaunchAgent)
+  service <install|uninstall|restart|status|render>
+                                 Manage login auto-mount service (LaunchAgent on macOS, systemd user unit on Linux)
   launchagent <install|uninstall|restart|status>
-                                 Manage the single login/reconnect LaunchAgent
+                                 macOS alias for 'service'
 
 Mount & Health:
-  mount [--daemon]               Mount cloud storage via built-in rclone nfsmount
+  mount [--daemon]               Mount cloud storage (nfsmount on macOS, FUSE3 on Linux)
   unmount [--force]              Safely unmount (checks pending uploads first)
   remount                        Safe unmount followed by mount
   status                         Show mount health, disk free space, cache usage, pending uploads
@@ -67,6 +69,7 @@ case "$cmd" in
   restore)        exec "${TOOLKIT_ROOT}/scripts/restore.sh" "$@" ;;
   migrate)        exec "${TOOLKIT_ROOT}/scripts/migrate.sh" "$@" ;;
   switch-provider) exec "${TOOLKIT_ROOT}/scripts/switch-provider.sh" "$@" ;;
+  service)        exec "${TOOLKIT_ROOT}/scripts/manage-service.sh" "$@" ;;
   launchagent)    exec "${TOOLKIT_ROOT}/scripts/manage-launchagent.sh" "$@" ;;
   test)           exec "${TOOLKIT_ROOT}/scripts/test-e2e.sh" "$@" ;;
   logs)

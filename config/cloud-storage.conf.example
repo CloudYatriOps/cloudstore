@@ -21,10 +21,13 @@ REMOTE_ROOT="MacStorage"
 # mount point, workflows, and symlinks independent of the underlying provider.
 PRIMARY_ALIAS="cloudprimary"
 
-# Local mount point accessible in Finder and Terminal
+# Local mount point accessible in file manager and Terminal
 MOUNT_POINT="${HOME}/CloudDrive"
 
-# Volume label shown in Finder
+# Mount backend mode: "auto" (nfsmount on macOS, fuse on Linux), "nfsmount", or "fuse"
+MOUNT_MODE="auto"
+
+# Volume label shown in Finder (macOS nfsmount only)
 VOLUME_NAME="CloudDrive"
 
 # Remote subfolder used for --backup-dir (protects against accidental overwrites/deletes)

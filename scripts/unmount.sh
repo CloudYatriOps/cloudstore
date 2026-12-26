@@ -54,12 +54,12 @@ if is_mounted "$MOUNT_POINT"; then
   fi
 
   log_info "Unmounting ${MOUNT_POINT}..."
-  if ! /sbin/umount "$MOUNT_POINT" 2>/dev/null; then
+  if ! unmount_path "$MOUNT_POINT" "false" 2>/dev/null; then
     if [ "$FORCE" = "true" ]; then
-      log_warn "Normal umount failed; trying /sbin/umount -f ${MOUNT_POINT}"
-      /sbin/umount -f "$MOUNT_POINT" || /usr/sbin/diskutil unmount force "$MOUNT_POINT" || true
+      log_warn "Normal unmount failed; trying force/lazy unmount on ${MOUNT_POINT}"
+      unmount_path "$MOUNT_POINT" "true" || true
     else
-      die "Failed to unmount ${MOUNT_POINT} (possibly busy). Close Finder windows/terminals inside it or pass --force."
+      die "Failed to unmount ${MOUNT_POINT} (possibly busy). Close file-manager windows/terminals inside it or pass --force."
     fi
   fi
 fi
