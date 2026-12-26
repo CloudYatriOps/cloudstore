@@ -111,14 +111,24 @@ class TestCloudstoreCLI(unittest.TestCase):
         self.assertEqual(names["rclone_conf_perms"], "OK")
         self.assertEqual(names["bash_syntax"], "OK")
 
-        # Tamper NFS_BIND_ADDR to non-loopback -> doctor MUST fail
-        cloudstore.update_conf_keys(self.conf, {"NFS_BIND_ADDR": "0.0.0.0:2049"})
+        # Tamper RC_ADDR (checked on ALL platforms) -> doctor MUST fail
+        cloudstore.update_conf_keys(self.conf, {"RC_ADDR": "0.0.0.0:5572"})
         res_bad = self.run_py("--config", str(self.conf), "doctor", "--json")
         self.assertNotEqual(res_bad.returncode, 0)
         data_bad = json.loads(res_bad.stdout)
         self.assertFalse(data_bad["ok"])
         names_bad = {c["name"]: c["status"] for c in data_bad["checks"]}
         self.assertEqual(names_bad["loopback_binding"], "FAIL")
+
+        # Tamper NFS_BIND_ADDR with nfsmount mode -> doctor MUST fail on ALL platforms
+        cloudstore.update_conf_keys(
+            self.conf,
+            {"RC_ADDR": "127.0.0.1:5572", "MOUNT_MODE": "nfsmount", "NFS_BIND_ADDR": "0.0.0.0:2049"},
+        )
+        res_nfs = self.run_py("--config", str(self.conf), "doctor", "--json")
+        self.assertNotEqual(res_nfs.returncode, 0)
+        data_nfs = json.loads(res_nfs.stdout)
+        self.assertEqual({c["name"]: c["status"] for c in data_nfs["checks"]}["loopback_binding"], "FAIL")
 
     def test_setup_idempotency_and_sample_verify(self) -> None:
         r1 = self.run_py(
@@ -181,9 +191,19 @@ class TestCloudstoreCLI(unittest.TestCase):
         self.assertTrue(self.rclone_conf.exists())
 
     def test_github_pr_refuses_main_branch(self) -> None:
-        # Must refuse running on protected main branch (or outside git)
-        res = self.run_py("github-pr", "--title", "test", "--dry-run")
-        self.assertNotEqual(res.returncode, 0)
+        # Test deterministically regardless of which branch CI is running on
+        from unittest import mock
+        import argparse
+        ns = argparse.Namespace(title="test", body="", dry_run=True)
+        with mock.patch.object(cloudstore, "current_git_branch", return_value="main"):
+            rc = cloudstore.cmd_github_pr(ns)
+        self.assertNotEqual(rc, 0)
+        with mock.patch.object(cloudstore, "current_git_branch", return_value="feature/valid-name"):
+            rc_ok = cloudstore.cmd_github_pr(ns)
+        self.assertEqual(rc_ok, 0)
+        with mock.patch.object(cloudstore, "current_git_branch", return_value="random-branch"):
+            rc_bad_prefix = cloudstore.cmd_github_pr(ns)
+        self.assertNotEqual(rc_bad_prefix, 0)
 
     def test_cross_platform_mount_mode_detection(self) -> None:
         self.assertEqual(cloudstore.effective_mount_mode({"MOUNT_MODE": "auto"}, "Darwin"), "nfsmount")
