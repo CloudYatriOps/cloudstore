@@ -283,9 +283,10 @@ echo '{"Dirty": false}' > "${TEST_CACHE}/vfsMeta/test/pending.txt"
 assert_cmd "cache purge succeeds when no dirty files remain" "$CLI" cache purge
 
 echo ""
-echo "=== 8. LaunchAgent Plist Validation ==="
-RENDERED_PLIST="${TEST_ROOT}/com.local.cloudstorage.mount.plist"
-python3 - "${TOOLKIT_ROOT}/launchd/com.local.cloudstorage.mount.plist.template" "$RENDERED_PLIST" "$TOOLKIT_ROOT" "$HOME" "$TEST_CONF" "$TEST_LOGS" <<'PY'
+echo "=== 8. Startup Service Template Validation ==="
+if [ "$(uname -s)" = "Darwin" ]; then
+  RENDERED_PLIST="${TEST_ROOT}/com.local.cloudstorage.mount.plist"
+  python3 - "${TOOLKIT_ROOT}/launchd/com.local.cloudstorage.mount.plist.template" "$RENDERED_PLIST" "$TOOLKIT_ROOT" "$HOME" "$TEST_CONF" "$TEST_LOGS" <<'PY'
 import sys
 tmpl, out, root, home, conf, logs = sys.argv[1:7]
 t = open(tmpl, encoding="utf-8").read()
@@ -295,28 +296,46 @@ t = (t.replace("__TOOLKIT_ROOT__", root)
       .replace("__LOG_DIR__", logs))
 open(out, "w", encoding="utf-8").write(t)
 PY
-assert_cmd "LaunchAgent plist passes plutil -lint" /usr/bin/plutil -lint "$RENDERED_PLIST"
+  assert_cmd "LaunchAgent plist passes plutil -lint" /usr/bin/plutil -lint "$RENDERED_PLIST"
+else
+  RENDERED_UNIT="${TEST_ROOT}/cloudstore-mount.service"
+  python3 - "${TOOLKIT_ROOT}/systemd/cloudstore-mount.service.template" "$RENDERED_UNIT" "$TOOLKIT_ROOT" "$HOME" "$TEST_CONF" "$TEST_LOGS" <<'PY'
+import sys
+tmpl, out, root, home, conf, logs = sys.argv[1:7]
+t = open(tmpl, encoding="utf-8").read()
+t = (t.replace("__TOOLKIT_ROOT__", root)
+      .replace("__HOME__", home)
+      .replace("__CONF_FILE__", conf)
+      .replace("__LOG_DIR__", logs))
+open(out, "w", encoding="utf-8").write(t)
+PY
+  if grep -q "ExecStart=/bin/bash " "$RENDERED_UNIT" && grep -q "WantedBy=default.target" "$RENDERED_UNIT" && ! grep -q "__TOOLKIT_ROOT__" "$RENDERED_UNIT"; then
+    ok "systemd user unit rendered cleanly"
+  else
+    fail "systemd user unit rendering failed"
+  fi
+fi
 
 echo ""
-echo "=== 9. Live rclone nfsmount Test (Best-Effort) ==="
+echo "=== 9. Live rclone Mount Test (Best-Effort) ==="
 if "$CLI" mount 2>"${TEST_ROOT}/mount-stderr.log"; then
-  ok "live rclone nfsmount mounted at ${TEST_MOUNT}"
-  echo "live-nfs-sample-$(date +%s)" > "${TEST_MOUNT}/nfs-smoke-test.txt"
+  ok "live rclone mount mounted at ${TEST_MOUNT}"
+  echo "live-mount-sample-$(date +%s)" > "${TEST_MOUNT}/mount-smoke-test.txt"
   sleep 3
-  if [ -f "${MOCK_NAS_ROOT}/MacStorage/nfs-smoke-test.txt" ] && cmp -s "${TEST_MOUNT}/nfs-smoke-test.txt" "${MOCK_NAS_ROOT}/MacStorage/nfs-smoke-test.txt"; then
-    ok "live NFS write propagated to remote backend"
+  if [ -f "${MOCK_NAS_ROOT}/MacStorage/mount-smoke-test.txt" ] && cmp -s "${TEST_MOUNT}/mount-smoke-test.txt" "${MOCK_NAS_ROOT}/MacStorage/mount-smoke-test.txt"; then
+    ok "live mount write propagated to remote backend"
   else
-    fail "live NFS write did not propagate to remote backend"
+    fail "live mount write did not propagate to remote backend"
   fi
   if ls "${TEST_MOUNT}/Archives/offload-me/blob.bin" >/dev/null 2>&1; then
-    ok "live NFS read of existing remote file succeeded"
+    ok "live mount read of existing remote file succeeded"
   else
-    fail "live NFS read failed"
+    fail "live mount read failed"
   fi
   assert_cmd "live cloudstore status succeeds while mounted" "$CLI" status
   assert_cmd "live cloudstore unmount succeeds cleanly" "$CLI" unmount
 else
-  skip "live rclone nfsmount could not mount in this environment (likely sandbox/privilege limit). Run './bin/cloudstore test' directly in Terminal.app to verify real NFS mount."
+  skip "live rclone mount could not mount in this environment (likely sandbox/privilege/FUSE limit)."
   if [ -s "${TEST_LOGS}/mount.log" ]; then
     echo "    mount.log tail: $(tail -n 3 "${TEST_LOGS}/mount.log" | tr '\n' ' ')"
   fi

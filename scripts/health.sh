@@ -28,7 +28,11 @@ else
 fi
 
 echo "Mount point:      ${MOUNT_POINT}"
-echo "NFS bind addr:    ${NFS_BIND_ADDR:-127.0.0.1:0} (localhost-only)"
+EFFECTIVE_MOUNT_MODE="$(resolve_mount_mode)"
+echo "Mount mode:       ${EFFECTIVE_MOUNT_MODE} (platform: $(uname -s) $(uname -m))"
+if [ "$EFFECTIVE_MOUNT_MODE" = "nfsmount" ]; then
+  echo "NFS bind addr:    ${NFS_BIND_ADDR:-127.0.0.1:0} (localhost-only)"
+fi
 if is_mounted "$MOUNT_POINT"; then
   echo "Mount state:      MOUNTED"
   if is_mount_responsive "$MOUNT_POINT" 5; then
@@ -41,7 +45,7 @@ else
 fi
 
 if [ -f "$RCLONE_CONFIG" ]; then
-  RCLONE_PERM="$(stat -f%Lp "$RCLONE_CONFIG" 2>/dev/null || echo unknown)"
+  RCLONE_PERM="$(file_mode_octal "$RCLONE_CONFIG")"
   echo "rclone.conf mode: ${RCLONE_PERM} (recommended: 600)"
 fi
 
@@ -120,12 +124,23 @@ else
   echo "No mount log yet."
 fi
 
-# LaunchAgent status
-PLIST_PATH="${HOME}/Library/LaunchAgents/com.local.cloudstorage.mount.plist"
-echo ""
-echo "=== LaunchAgent ==="
-if [ -f "$PLIST_PATH" ]; then
-  echo "Installed:        ${PLIST_PATH}"
+# Platform-native startup service status
+if is_macos; then
+  PLIST_PATH="${HOME}/Library/LaunchAgents/com.local.cloudstorage.mount.plist"
+  echo ""
+  echo "=== Startup Service (macOS LaunchAgent) ==="
+  if [ -f "$PLIST_PATH" ]; then
+    echo "Installed:        ${PLIST_PATH}"
+  else
+    echo "Installed:        NO (run 'cloudstore service install' to auto-mount at login)"
+  fi
 else
-  echo "Installed:        NO (run 'cloudstore launchagent install' to auto-mount at login)"
+  UNIT_PATH="${HOME}/.config/systemd/user/cloudstore-mount.service"
+  echo ""
+  echo "=== Startup Service (Linux systemd user unit) ==="
+  if [ -f "$UNIT_PATH" ]; then
+    echo "Installed:        ${UNIT_PATH}"
+  else
+    echo "Installed:        NO (run 'cloudstore service install' to auto-mount at login)"
+  fi
 fi

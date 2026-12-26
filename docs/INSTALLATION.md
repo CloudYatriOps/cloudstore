@@ -1,61 +1,65 @@
-# Installation Guide
+# Installation Guide (macOS & Linux)
 
-No Homebrew is required. Binaries install to `~/.local/bin`, configuration to `~/.config/cloudstore`, and runtime state (cache/logs/RC credentials) to `~/.local/state/cloudstore`.
+For manual steps without the Python setup wizard, see [MANUAL_INSTALLATION.md](MANUAL_INSTALLATION.md).
 
-For manual installation without the Python wizard, see [MANUAL_INSTALLATION.md](MANUAL_INSTALLATION.md).
+## Prerequisites
+
+### macOS (Intel `x86_64` & Apple Silicon `arm64`)
+- No Homebrew required.
+- No FUSE drivers or kernel extensions required.
+- Built-in tools: `/bin/bash`, `curl`, `unzip`, `shasum`, `plutil`, `/sbin/mount_nfs`, `/sbin/umount`, `python3`.
+
+### Linux (`x86_64` & `arm64`)
+Install FUSE3 and core utilities via your package manager:
+```bash
+# Ubuntu / Debian
+sudo apt update && sudo apt install -y fuse3 curl unzip python3
+
+# Fedora / RHEL
+sudo dnf install -y fuse3 curl unzip python3
+
+# Arch Linux
+sudo pacman -S fuse3 curl unzip python
+```
 
 ## Step 1: Clone the Repository
 
 ```bash
-git clone https://github.com/kpstack/cloudstore-macos.git
-cd cloudstore-macos
+git clone https://github.com/kpstack/cloudstore.git
+cd cloudstore
 ```
 
 ## Step 2: Create a Personal Google Cloud OAuth Client ID (Strongly Recommended)
 
-rclone's built-in shared Google OAuth client ID is rate-limited across many users. Creating a personal Client ID takes ~3 minutes:
+rclone's built-in shared Google OAuth client ID is rate-limited. Creating a personal Desktop App Client ID avoids throttling:
 
-1. Go to [Google Cloud Console](https://console.cloud.google.com/).
-2. Create a new project (for example, `mac-cloudstore`).
-3. Go to **APIs & Services → Library**, search for **Google Drive API**, and click **Enable**.
-4. Go to **Google Auth Platform / OAuth consent screen**:
-   - Choose **External**.
-   - Enter an app name and your email.
-   - Add yourself under **Test users**, or publish the app to **In production** (in **Testing** mode Google expires refresh tokens every 7 days).
-5. Go to **Credentials → Create Credentials → OAuth client ID**:
-   - Application type: **Desktop app**.
-   - Copy the **Client ID** and **Client Secret**. Keep them private and never commit them to Git.
+1. Open [Google Cloud Console](https://console.cloud.google.com/) and create a project (e.g., `cloudstore`).
+2. Under **APIs & Services → Library**, enable **Google Drive API**.
+3. Under **Google Auth Platform / OAuth consent screen**:
+   - Choose **External**, enter an app name and your email.
+   - Add yourself as a test user, or publish to **In production** (in **Testing** mode Google expires refresh tokens every 7 days).
+4. Under **Credentials → Create Credentials → OAuth client ID**, choose **Desktop app**.
+5. Save your **Client ID** and **Client Secret** privately (never commit them to Git).
 
-## Step 3: Run the Automated Setup Wizard
+## Step 3: Run the Universal Setup Wizard
 
 ```bash
 python3 cloudstore.py setup
 ```
 
-The idempotent 11-step wizard will:
-1. Detect macOS version and CPU architecture.
-2. Check available SSD space and built-in prerequisites.
-3. Install or validate checksum-verified `rclone` (no Homebrew).
-4. Create required directories and `~/.config/cloudstore/cloud-storage.conf` (never overwrites an existing config).
-5. Guide interactive Google Drive OAuth setup (`rclone config`, enforced `chmod 0600`).
-6. Create/update the provider-agnostic alias `cloudprimary:` → `gdrive:MacStorage`.
-7. Confirm mount point (`~/CloudDrive`) and localhost-only NFS binding (`127.0.0.1:0`).
-8. Prompt for cache target (`1G`), eviction free-space floor (`2G`), and command reserve (`1536` MiB).
-9. Optionally install the login/reconnect LaunchAgent (`com.local.cloudstorage.mount`).
-10. Run a tiny temporary upload/download byte-match verification (and delete the temp file).
-11. Display final health and storage status.
+The idempotent wizard automatically detects your OS and CPU architecture and walks through:
+1. Dependency validation (OS-specific prerequisites and free SSD space).
+2. Checksum-verified `rclone` installation to `~/.local/bin/rclone` (no Homebrew on macOS).
+3. Config & directory creation (`~/.config/cloudstore/cloud-storage.conf`, preserves existing config).
+4. Interactive Google Drive OAuth authentication (`rclone config`, enforces `chmod 0600`).
+5. Provider-agnostic alias setup (`cloudprimary:` → `gdrive:MacStorage`).
+6. Mount point & backend selection (`nfsmount` on macOS, `fuse`/FUSE3 on Linux).
+7. Cache size (`1G`), eviction floor (`2G`), and safety reserve (`1536 MiB`).
+8. Platform-native startup service (**LaunchAgent** on macOS, **systemd user service** on Linux).
+9. Sample upload/download byte-match verification (cleans up its temp file afterward).
+10. Final health and storage status summary.
 
-When `rclone config` asks questions for Google Drive:
-- `n` (New remote), Name: `gdrive`, Storage type: `drive`
-- `client_id` / `client_secret`: paste your personal credentials (or leave blank temporarily)
-- `scope`: `1` (Full access to all files)
-- `service_account_file`: blank
-- Edit advanced config: `n`
-- Use auto config: `y` (completes OAuth sign-in in browser)
-- Shared Drive: `n` (unless using a Workspace Shared Drive)
-- Confirm with `y`, then `q` to quit.
-
-## Step 4: Verify Installation
+## Step 4: Verify
 
 ```bash
 python3 cloudstore.py doctor
@@ -63,12 +67,10 @@ python3 cloudstore.py status
 ls ~/CloudDrive
 ```
 
-## Step 5: Optional Shell Convenience
+## Step 5: Optional Shell Path
 
-Add to `~/.zshrc` (replace `<repo-path>` with where you cloned `cloudstore-macos`):
+Add to `~/.zshrc` (macOS) or `~/.bashrc` (Linux), replacing `<repo-path>`:
 
 ```bash
 export PATH="<repo-path>/bin:${HOME}/.local/bin:$PATH"
 ```
-
-Reload with `source ~/.zshrc`.

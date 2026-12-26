@@ -1,0 +1,19 @@
+[Unit]
+Description=cloudstore virtual cloud disk mount (rclone FUSE)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/bin/bash __TOOLKIT_ROOT__/scripts/mount.sh --daemon
+ExecStop=/bin/bash __TOOLKIT_ROOT__/scripts/unmount.sh
+Restart=on-failure
+RestartSec=30
+Environment=HOME=__HOME__
+Environment=PATH=__HOME__/.local/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+Environment=CLOUDSTORE_CONF=__CONF_FILE__
+StandardOutput=append:__LOG_DIR__/systemd.out.log
+StandardError=append:__LOG_DIR__/systemd.err.log
+
+[Install]
+WantedBy=default.target

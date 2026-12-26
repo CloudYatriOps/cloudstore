@@ -178,11 +178,11 @@ else
     fi
   else
     # Renamed single file: compare exact byte size and MD5 checksum when available
-    LOCAL_SIZE="$(stat -f%z "$ABS_SRC")"
+    LOCAL_SIZE="$(file_size_bytes "$ABS_SRC")"
     REMOTE_SIZE="$(rc_cmd size "$REMOTE_DST" --json 2>/dev/null | python3 -c 'import json,sys; print(int(json.loads(sys.stdin.read()).get("bytes",-1)))' 2>/dev/null || echo -1)"
     if [ "$LOCAL_SIZE" = "$REMOTE_SIZE" ]; then
-      if command -v md5 >/dev/null 2>&1 && specs_share_hash "$ABS_SRC_DIR" "$REMOTE_PARENT"; then
-        LOCAL_MD5="$(md5 -q "$ABS_SRC" 2>/dev/null || true)"
+      if specs_share_hash "$ABS_SRC_DIR" "$REMOTE_PARENT"; then
+        LOCAL_MD5="$(file_md5 "$ABS_SRC")"
         REMOTE_MD5="$(rc_cmd hashsum md5 "$REMOTE_DST" 2>/dev/null | awk '{print $1; exit}' || true)"
         if [ -n "$LOCAL_MD5" ] && [ -n "$REMOTE_MD5" ] && [ "$LOCAL_MD5" = "$REMOTE_MD5" ]; then
           VERIFY_OK="true"

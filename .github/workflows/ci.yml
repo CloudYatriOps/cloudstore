@@ -4,15 +4,15 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [main]
+    branches: [main, "feature/**", "fix/**", "docs/**"]
 
 permissions:
   contents: read
 
 jobs:
-  verify:
-    name: verify
-    runs-on: macos-latest
+  ubuntu-verify:
+    name: ubuntu-verify
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -22,16 +22,74 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install rclone (Homebrew-free script)
+      - name: Install Linux dependencies (fuse3, curl, unzip)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y fuse3 curl unzip
+
+      - name: Install rclone (script)
         run: bash scripts/install-rclone.sh
 
-      - name: Bash 3.2 syntax checks
+      - name: Check Bash syntax
         run: |
           for f in bin/cloudstore lib/*.sh scripts/*.sh; do
             /bin/bash -n "$f"
           done
 
-      - name: LaunchAgent plist lint
+      - name: Validate Linux systemd user unit template
+        run: |
+          python3 -c '
+          from pathlib import Path
+          t = Path("systemd/cloudstore-mount.service.template").read_text()
+          t = (t.replace("__TOOLKIT_ROOT__", "/tmp/cloudstore")
+                .replace("__HOME__", "/tmp/home")
+                .replace("__CONF_FILE__", "/tmp/cloudstore.conf")
+                .replace("__LOG_DIR__", "/tmp/logs"))
+          out = Path("/tmp/cloudstore-mount.service")
+          out.write_text(t)
+          assert "ExecStart=/bin/bash /tmp/cloudstore/scripts/mount.sh --daemon" in t
+          assert "WantedBy=default.target" in t
+          assert "__" not in t
+          '
+          echo "Systemd user unit rendered and checked OK."
+
+      - name: Secret and personal path scan
+        run: python3 scripts/scan-secrets.py
+
+      - name: Documentation validation
+        run: python3 scripts/validate-docs.py
+
+      - name: Python automation unit and integration tests (local backend)
+        run: python3 scripts/test-python.py
+
+      - name: Isolated end-to-end tests (local backend — not real Google Drive)
+        run: ./bin/cloudstore test
+
+  macos-arm64-verify:
+    name: macos-arm64-verify
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Report platform and architecture
+        run: uname -a
+
+      - name: Set up Python 3
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install rclone (Homebrew-free script)
+        run: bash scripts/install-rclone.sh
+
+      - name: Check Bash 3.2 syntax
+        run: |
+          for f in bin/cloudstore lib/*.sh scripts/*.sh; do
+            /bin/bash -n "$f"
+          done
+
+      - name: Lint macOS LaunchAgent plist template
         run: |
           python3 -c '
           from pathlib import Path
@@ -44,14 +102,63 @@ jobs:
           '
           /usr/bin/plutil -lint /tmp/test-cloudstore.plist
 
-      - name: Secret & personal path scan
+      - name: Secret and personal path scan
         run: python3 scripts/scan-secrets.py
 
       - name: Documentation validation
         run: python3 scripts/validate-docs.py
 
-      - name: Python automation unit & integration tests
+      - name: Python automation unit and integration tests (local backend)
         run: python3 scripts/test-python.py
 
-      - name: Isolated end-to-end tests
+      - name: Isolated end-to-end tests (local backend — not real Google Drive)
+        run: ./bin/cloudstore test
+
+  macos-intel-verify:
+    name: macos-intel-verify
+    runs-on: macos-15-intel
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Report platform and architecture
+        run: uname -a
+
+      - name: Set up Python 3
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install rclone (Homebrew-free script)
+        run: bash scripts/install-rclone.sh
+
+      - name: Check Bash 3.2 syntax
+        run: |
+          for f in bin/cloudstore lib/*.sh scripts/*.sh; do
+            /bin/bash -n "$f"
+          done
+
+      - name: Lint macOS LaunchAgent plist template
+        run: |
+          python3 -c '
+          from pathlib import Path
+          t = Path("launchd/com.local.cloudstorage.mount.plist.template").read_text()
+          t = (t.replace("__TOOLKIT_ROOT__", "/tmp/cloudstore")
+                .replace("__HOME__", "/tmp/home")
+                .replace("__CONF_FILE__", "/tmp/cloudstore.conf")
+                .replace("__LOG_DIR__", "/tmp/logs"))
+          Path("/tmp/test-cloudstore.plist").write_text(t)
+          '
+          /usr/bin/plutil -lint /tmp/test-cloudstore.plist
+
+      - name: Secret and personal path scan
+        run: python3 scripts/scan-secrets.py
+
+      - name: Documentation validation
+        run: python3 scripts/validate-docs.py
+
+      - name: Python automation unit and integration tests (local backend)
+        run: python3 scripts/test-python.py
+
+      - name: Isolated end-to-end tests (local backend — not real Google Drive)
         run: ./bin/cloudstore test

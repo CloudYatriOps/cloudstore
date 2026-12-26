@@ -1,23 +1,28 @@
 #!/usr/bin/env bash
-# Checksum-verified rclone installer for macOS (NO Homebrew required).
-# Supports both Intel (x86_64 -> amd64) and Apple Silicon (arm64).
+# Checksum-verified rclone installer for macOS and Linux (NO Homebrew required).
+# Supports macOS (x86_64/arm64) and Linux (x86_64/arm64).
 set -euo pipefail
 
 INSTALL_DIR="${INSTALL_DIR:-${HOME}/.local/bin}"
-VERSION="${RCLONE_VERSION:-current}"   # e.g. "current" or "v1.69.1"
+VERSION="${RCLONE_VERSION:-current}"   # e.g. "current" or "v1.76.1"
 FORCE="${FORCE:-false}"
 
-if [ "$(uname -s)" != "Darwin" ]; then
-  echo "ERROR: This installer is intended for macOS (Darwin)." >&2
-  exit 1
-fi
+OS_RAW="$(uname -s)"
+case "$OS_RAW" in
+  Darwin) RCLONE_OS="osx" ;;
+  Linux)  RCLONE_OS="linux" ;;
+  *)
+    echo "ERROR: Unsupported operating system: ${OS_RAW} (supported: macOS, Linux)." >&2
+    exit 1
+    ;;
+esac
 
 ARCH="$(uname -m)"
 case "$ARCH" in
-  x86_64)  RCLONE_ARCH="amd64" ;;
-  arm64)   RCLONE_ARCH="arm64" ;;
+  x86_64|amd64)  RCLONE_ARCH="amd64" ;;
+  arm64|aarch64) RCLONE_ARCH="arm64" ;;
   *)
-    echo "ERROR: Unsupported architecture: ${ARCH}" >&2
+    echo "ERROR: Unsupported architecture: ${ARCH} (supported: x86_64/amd64, arm64/aarch64)." >&2
     exit 1
     ;;
 esac
@@ -30,7 +35,7 @@ if [ -x "$TARGET_BIN" ] && [ "$FORCE" != "true" ]; then
   exit 0
 fi
 
-# Check free space before downloading (~25 MiB zip + ~65 MiB binary + temp)
+# Check free space before downloading (~35 MiB zip + ~75 MiB binary + temp)
 FREE_KB="$(df -k "${HOME}" | awk 'NR==2 {print $4}')"
 if [ "${FREE_KB:-0}" -lt 262144 ]; then
   echo "ERROR: Less than 256 MiB free in ${HOME}. Refusing to download rclone." >&2
@@ -55,7 +60,7 @@ if [ "$VERSION" = "current" ]; then
 fi
 
 BASE_URL="https://downloads.rclone.org/${VERSION}"
-ZIP_NAME="rclone-${VERSION}-osx-${RCLONE_ARCH}.zip"
+ZIP_NAME="rclone-${VERSION}-${RCLONE_OS}-${RCLONE_ARCH}.zip"
 SUMS_URL="${BASE_URL}/SHA256SUMS"
 
 ZIP_URL="${BASE_URL}/${ZIP_NAME}"
@@ -71,7 +76,15 @@ if [ -z "$EXPECTED_SHA" ]; then
   exit 1
 fi
 
-ACTUAL_SHA="$(shasum -a 256 "${TMP_DIR}/${ZIP_NAME}" | awk '{print $1}')"
+if command -v sha256sum >/dev/null 2>&1; then
+  ACTUAL_SHA="$(sha256sum "${TMP_DIR}/${ZIP_NAME}" | awk '{print $1}')"
+elif command -v shasum >/dev/null 2>&1; then
+  ACTUAL_SHA="$(shasum -a 256 "${TMP_DIR}/${ZIP_NAME}" | awk '{print $1}')"
+else
+  echo "ERROR: Neither sha256sum nor shasum is available to verify download integrity." >&2
+  exit 1
+fi
+
 if [ "$EXPECTED_SHA" != "$ACTUAL_SHA" ]; then
   echo "ERROR: SHA256 mismatch for ${ZIP_NAME}!" >&2
   echo "  Expected: ${EXPECTED_SHA}" >&2
@@ -96,7 +109,7 @@ chmod 0755 "$STAGED_BIN"
 mv "$STAGED_BIN" "$TARGET_BIN"
 
 # Remove macOS quarantine attribute if present
-if command -v xattr >/dev/null 2>&1; then
+if [ "$OS_RAW" = "Darwin" ] && command -v xattr >/dev/null 2>&1; then
   xattr -d com.apple.quarantine "$TARGET_BIN" 2>/dev/null || true
 fi
 
@@ -110,7 +123,7 @@ case ":${PATH}:" in
   *)
     echo ""
     echo "NOTE: ${INSTALL_DIR} is not currently in your PATH."
-    echo "Add this line to ~/.zshrc:"
+    echo "Add this line to your shell profile (~/.zshrc or ~/.bashrc):"
     echo "  export PATH=\"${INSTALL_DIR}:\$PATH\""
     ;;
 esac

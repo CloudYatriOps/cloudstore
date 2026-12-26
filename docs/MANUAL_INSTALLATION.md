@@ -1,43 +1,19 @@
 # Manual Installation Guide (Without Automation)
 
-Use this guide if you prefer configuring every step manually instead of running `python3 cloudstore.py setup`. No Homebrew is required.
+## 1. Install Prerequisites
 
-## 1. Prerequisites
+- **macOS:** All required tools are built in (`/bin/bash`, `curl`, `unzip`, `shasum`, `plutil`, `/sbin/mount_nfs`, `/sbin/umount`, `python3`). No Homebrew needed.
+- **Linux:** Install `fuse3`, `curl`, `unzip`, and `python3` using your distro's package manager (see [INSTALLATION.md](INSTALLATION.md#linux-x86_64--arm64)).
 
-Verify macOS built-in tools exist:
+## 2. Install & Verify `rclone`
+
 ```bash
-/bin/bash --version
-which curl unzip shasum plutil python3
-ls -l /sbin/mount_nfs /sbin/umount
-```
-
-## 2. Download & Verify `rclone` Manually
-
-Check CPU architecture:
-```bash
-uname -m   # x86_64 -> amd64, arm64 -> arm64
-```
-
-Download the latest version, verify SHA-256 against official `SHA256SUMS`, and install to `~/.local/bin/rclone`:
-```bash
-VER="$(curl -fsSL https://downloads.rclone.org/version.txt | awk '{print $2}')"
-ARCH="amd64"   # use "arm64" on Apple Silicon
-TMP="$(mktemp -d)"
-curl -fSL -o "$TMP/rclone-${VER}-osx-${ARCH}.zip" "https://downloads.rclone.org/${VER}/rclone-${VER}-osx-${ARCH}.zip"
-curl -fSL -o "$TMP/SHA256SUMS" "https://downloads.rclone.org/${VER}/SHA256SUMS"
-grep "rclone-${VER}-osx-${ARCH}.zip" "$TMP/SHA256SUMS"
-shasum -a 256 "$TMP/rclone-${VER}-osx-${ARCH}.zip"
-# Compare the two SHA-256 hashes above BEFORE continuing!
-unzip -q "$TMP/rclone-${VER}-osx-${ARCH}.zip" -d "$TMP/out"
-mkdir -p ~/.local/bin
-cp "$TMP/out/rclone-${VER}-osx-${ARCH}/rclone" ~/.local/bin/rclone
-chmod 0755 ~/.local/bin/rclone
-xattr -d com.apple.quarantine ~/.local/bin/rclone 2>/dev/null || true
-rm -rf "$TMP"
+# Auto-detects macOS/Linux and amd64/arm64, verifies SHA-256 against official SHA256SUMS
+bash scripts/install-rclone.sh
 ~/.local/bin/rclone version
 ```
 
-*(Or simply run `bash scripts/install-rclone.sh` which performs the exact same verification automatically.)*
+Or manually: download `rclone-${VER}-${OS}-${ARCH}.zip` (`OS` = `osx` or `linux`, `ARCH` = `amd64` or `arm64`) and `SHA256SUMS` from `https://downloads.rclone.org/${VER}/`, verify with `shasum -a 256` (macOS) or `sha256sum` (Linux), extract `rclone` to `~/.local/bin/rclone`, and run `chmod 0755 ~/.local/bin/rclone`.
 
 ## 3. Create Directories & Configuration
 
@@ -47,39 +23,41 @@ mkdir -p ~/.config/cloudstore ~/.config/rclone ~/CloudDrive \
 cp config/cloud-storage.conf.example ~/.config/cloudstore/cloud-storage.conf
 ```
 
-Edit `~/.config/cloudstore/cloud-storage.conf` to customize `VFS_CACHE_MAX_SIZE`, `VFS_CACHE_MIN_FREE_SPACE`, `MIN_LOCAL_FREE_MB`, and `MOUNT_POINT` if desired.
+Default `MOUNT_MODE="auto"` automatically uses `nfsmount` on macOS and `fuse` (FUSE3) on Linux.
 
 ## 4. Configure Google Drive Remote & Alias
 
 ```bash
 ~/.local/bin/rclone --config ~/.config/rclone/rclone.conf config
 chmod 0600 ~/.config/rclone/rclone.conf
-```
-
-Create the `gdrive` remote (see [INSTALLATION.md](INSTALLATION.md#step-2-create-a-personal-google-cloud-oauth-client-id-strongly-recommended) for personal OAuth Client ID steps), then create the provider-agnostic alias:
-
-```bash
 ~/.local/bin/rclone --config ~/.config/rclone/rclone.conf \
   config create cloudprimary alias remote=gdrive:MacStorage --non-interactive
 ```
 
-## 5. Mount Manually
+## 5. Mount & Verify
 
 ```bash
 ./bin/cloudstore mount
 ./bin/cloudstore status
 ```
 
-## 6. Optional: Install Single LaunchAgent Manually
+## 6. Install Startup Service
 
 ```bash
-./bin/cloudstore launchagent install
-./bin/cloudstore launchagent status
+# Automatically installs LaunchAgent (macOS) or systemd user unit (Linux)
+./bin/cloudstore service install
+./bin/cloudstore service status
 ```
 
-Or copy `launchd/com.local.cloudstorage.mount.plist.template` to `~/Library/LaunchAgents/com.local.cloudstorage.mount.plist`, replace `__TOOLKIT_ROOT__`, `__HOME__`, `__CONF_FILE__`, and `__LOG_DIR__`, validate with `plutil -lint`, and load via `/bin/launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.local.cloudstorage.mount.plist`.
+- **macOS plist template:** `launchd/com.local.cloudstorage.mount.plist.template` → `~/Library/LaunchAgents/com.local.cloudstorage.mount.plist`
+- **Linux unit template:** `systemd/cloudstore-mount.service.template` → `~/.config/systemd/user/cloudstore-mount.service`
 
-## 7. Verify
+On Linux headless servers where you want mounts to persist after logout:
+```bash
+sudo loginctl enable-linger "$USER"
+```
+
+## 7. Run Diagnostics & Local Tests
 
 ```bash
 ./bin/cloudstore test
