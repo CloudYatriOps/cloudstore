@@ -1,0 +1,122 @@
+# Cloud Storage Toolkit configuration
+# Copy to ~/.config/cloudstore/cloud-storage.conf (or run: ./bin/cloudstore setup)
+#
+# All scripts read this file so swapping cloud providers (e.g. Google Drive -> S3 / B2 / NAS / SFTP)
+# requires changing only PROVIDER_REMOTE and REMOTE_ROOT (or running `cloudstore switch-provider`).
+
+# ---------------------------------------------------------------------------
+# Provider-independent storage identity
+# ---------------------------------------------------------------------------
+# Name of the underlying rclone remote configured in ~/.config/rclone/rclone.conf
+# Examples: gdrive, onedrive, b2_main, s3_archive, nas_sftp
+PROVIDER_REMOTE="gdrive"
+
+# Top-level folder inside PROVIDER_REMOTE dedicated to this Mac's virtual disk.
+# Using a dedicated subfolder keeps your Mac disk isolated from other Drive files.
+# Leave empty ("") only if you intentionally want to mount the entire remote root.
+REMOTE_ROOT="MacStorage"
+
+# Provider-agnostic rclone alias remote name (managed by `cloudstore switch-provider`).
+# Scripts mount and operate against PRIMARY_ALIAS when configured, keeping your
+# mount point, workflows, and symlinks independent of the underlying provider.
+PRIMARY_ALIAS="cloudprimary"
+
+# Local mount point accessible in Finder and Terminal
+MOUNT_POINT="${HOME}/CloudDrive"
+
+# Volume label shown in Finder
+VOLUME_NAME="CloudDrive"
+
+# Remote subfolder used for --backup-dir (protects against accidental overwrites/deletes)
+TRASH_SUBDIR=".cloudstore-trash"
+
+# ---------------------------------------------------------------------------
+# Rclone binary and configuration paths
+# ---------------------------------------------------------------------------
+RCLONE_BIN="${HOME}/.local/bin/rclone"
+RCLONE_CONFIG="${HOME}/.config/rclone/rclone.conf"
+
+# ---------------------------------------------------------------------------
+# VFS cache & low-disk guardrails (tuned for small internal Mac SSDs)
+# ---------------------------------------------------------------------------
+STATE_DIR="${HOME}/.local/state/cloudstore"
+VFS_CACHE_DIR="${STATE_DIR}/vfs-cache"
+LOG_DIR="${STATE_DIR}/logs"
+LOG_FILE="${LOG_DIR}/cloudstore.log"
+MOUNT_LOG_FILE="${LOG_DIR}/mount.log"
+LOG_MAX_BYTES=10485760   # 10 MiB before simple rotation
+LOG_KEEP_FILES=3
+
+# VFS cache mode MUST be "full" or "writes" for read/write NFS mounts.
+# "full" buffers reads & writes locally before upload/eviction (required for transparent edits).
+VFS_CACHE_MODE="full"
+
+# Initial 1 GB soft cache target.
+# Note: active/dirty (not-yet-uploaded) files and open handles can temporarily exceed this target.
+VFS_CACHE_MAX_SIZE="1G"
+
+# Evict clean (already uploaded) cached files unused for this duration.
+VFS_CACHE_MAX_AGE="1h"
+
+# Ask rclone to evict clean cached files if disk free space drops below this floor.
+VFS_CACHE_MIN_FREE_SPACE="2G"
+
+# How often rclone checks cache size / age / free-space limits.
+VFS_CACHE_POLL_INTERVAL="1m"
+
+# Delay before uploading a closed modified file to the cloud.
+VFS_WRITE_BACK="5s"
+
+# Minimum free local disk space (in MiB) required before pre-flight commands
+# (mount warning, restore hard-check, copy warning, offload staging check).
+MIN_LOCAL_FREE_MB=1536
+
+# Streaming / memory tuning (balanced for Intel MacBook)
+BUFFER_SIZE="16M"
+VFS_READ_CHUNK_SIZE="32M"
+VFS_READ_CHUNK_SIZE_LIMIT="256M"
+VFS_READ_AHEAD="64M"
+DIR_CACHE_TIME="5m"
+POLL_INTERVAL="1m"
+ATTR_TIMEOUT="10s"
+
+# Backend-specific extra mount flags (applied only when remote type matches)
+DRIVE_USE_TRASH="true"
+DRIVE_CHUNK_SIZE="64M"
+
+# ---------------------------------------------------------------------------
+# Network connectivity checks, retries & localhost NFS binding
+# ---------------------------------------------------------------------------
+# Local NFS loopback bind address (port 0 picks a free ephemeral port automatically).
+# Security: MUST remain on 127.0.0.1 / localhost / [::1] so the NFS server is never exposed to LAN.
+NFS_BIND_ADDR="127.0.0.1:0"
+
+# Transient network retry / timeout tuning (protects active uploads during brief drops)
+LOW_LEVEL_RETRIES=10
+RETRIES=5
+RETRIES_SLEEP="5s"
+CONTIMEOUT="15s"
+IO_TIMEOUT="60s"
+
+# Host probed to verify internet reachability before mounting non-local remotes.
+NETWORK_CHECK_HOST="www.googleapis.com"
+NETWORK_CHECK_PORT="443"
+NETWORK_RETRY_MIN_SEC=5
+NETWORK_RETRY_MAX_SEC=60
+
+# ---------------------------------------------------------------------------
+# Local-only rclone RC (remote control) for accurate stats & safe cache purge
+# ---------------------------------------------------------------------------
+# Credentials are auto-generated with chmod 0600 inside ${STATE_DIR}/rc.env.
+RC_ENABLED="true"
+RC_ADDR="127.0.0.1:5572"
+RC_ENV_FILE="${STATE_DIR}/rc.env"
+
+# ---------------------------------------------------------------------------
+# Extra NFS / mount options
+# ---------------------------------------------------------------------------
+# Comma-separated extra flags passed verbatim to rclone nfsmount (optional).
+EXTRA_MOUNT_FLAGS=""
+# Files/folders ignored during copy/offload/verify to avoid macOS metadata noise.
+# Set empty to include everything.
+DEFAULT_EXCLUDES=".DS_Store,.localized,._*,.Spotlight-V100/**,.Trashes/**,.fseventsd/**"

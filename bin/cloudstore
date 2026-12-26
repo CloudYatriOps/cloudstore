@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+# Unified CLI entrypoint for the Cloud Storage Toolkit.
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+TOOLKIT_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+export TOOLKIT_ROOT
+
+usage() {
+  cat <<'EOF'
+cloudstore — Production-grade Google Drive / Cloud NFS Storage Toolkit for macOS
+
+Usage:
+  cloudstore <command> [args...]
+
+Setup & Service:
+  install-rclone                 Install checksum-verified rclone (no Homebrew)
+  setup                          Interactive bootstrap (config, OAuth, alias, optional LaunchAgent)
+  launchagent <install|uninstall|restart|status>
+                                 Manage the single login/reconnect LaunchAgent
+
+Mount & Health:
+  mount [--daemon]               Mount cloud storage via built-in rclone nfsmount
+  unmount [--force]              Safely unmount (checks pending uploads first)
+  remount                        Safe unmount followed by mount
+  status                         Show mount health, disk free space, cache usage, pending uploads
+  cache <status|purge [--force]> Inspect or safely purge clean VFS cache files
+  logs [mount|main] [lines]      Tail toolkit logs
+
+Data Operations (verified, deletion-safe):
+  copy <src> <dst> [flags]       Copy with --backup-dir protection and automatic verification
+  verify <src> <dst> [flags]     Verify checksums (or sizes if no hashes) between src and dst
+  offload <local_path> <remote_rel> [--execute] [--symlink] [--delete-local] [--yes]
+                                 Safely offload local folder to cloud (dry-run by default!)
+  restore <remote_rel> <local_path> [--execute] [--yes]
+                                 Restore cloud data back to local disk (checks free space first!)
+  migrate <src_remote> <dst_remote> [--execute]
+                                 Copy & verify data from one cloud provider/NAS to another
+  switch-provider <remote> [remote_root]
+                                 Re-point the provider-agnostic primary alias without changing paths
+
+Testing:
+  test                           Run isolated end-to-end tests with sample files
+
+Help:
+  help                           Show this message
+EOF
+}
+
+cmd="${1:-help}"
+shift || true
+
+case "$cmd" in
+  install-rclone) exec "${TOOLKIT_ROOT}/scripts/install-rclone.sh" "$@" ;;
+  setup)          exec "${TOOLKIT_ROOT}/scripts/setup.sh" "$@" ;;
+  mount)          exec "${TOOLKIT_ROOT}/scripts/mount.sh" "$@" ;;
+  unmount)        exec "${TOOLKIT_ROOT}/scripts/unmount.sh" "$@" ;;
+  remount)
+    "${TOOLKIT_ROOT}/scripts/unmount.sh" "$@"
+    exec "${TOOLKIT_ROOT}/scripts/mount.sh"
+    ;;
+  status|health)  exec "${TOOLKIT_ROOT}/scripts/health.sh" "$@" ;;
+  cache)          exec "${TOOLKIT_ROOT}/scripts/cache.sh" "$@" ;;
+  copy)           exec "${TOOLKIT_ROOT}/scripts/copy.sh" "$@" ;;
+  verify)         exec "${TOOLKIT_ROOT}/scripts/verify.sh" "$@" ;;
+  offload)        exec "${TOOLKIT_ROOT}/scripts/offload.sh" "$@" ;;
+  restore)        exec "${TOOLKIT_ROOT}/scripts/restore.sh" "$@" ;;
+  migrate)        exec "${TOOLKIT_ROOT}/scripts/migrate.sh" "$@" ;;
+  switch-provider) exec "${TOOLKIT_ROOT}/scripts/switch-provider.sh" "$@" ;;
+  launchagent)    exec "${TOOLKIT_ROOT}/scripts/manage-launchagent.sh" "$@" ;;
+  test)           exec "${TOOLKIT_ROOT}/scripts/test-e2e.sh" "$@" ;;
+  logs)
+    # shellcheck disable=SC1091
+    . "${TOOLKIT_ROOT}/lib/common.sh"
+    load_config
+    which_log="${1:-main}"
+    lines="${2:-50}"
+    case "$which_log" in
+      mount) target="$MOUNT_LOG_FILE" ;;
+      main)  target="$LOG_FILE" ;;
+      *)     target="$which_log" ;;
+    esac
+    if [ ! -f "$target" ]; then
+      echo "No log file yet at ${target}"
+      exit 0
+    fi
+    tail -n "$lines" "$target"
+    ;;
+  help|-h|--help)
+    usage
+    ;;
+  *)
+    echo "ERROR: Unknown command: ${cmd}" >&2
+    echo "" >&2
+    usage >&2
+    exit 1
+    ;;
+esac

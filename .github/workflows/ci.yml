@@ -1,0 +1,57 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: verify
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install rclone (Homebrew-free script)
+        run: bash scripts/install-rclone.sh
+
+      - name: Bash 3.2 syntax checks
+        run: |
+          for f in bin/cloudstore lib/*.sh scripts/*.sh; do
+            /bin/bash -n "$f"
+          done
+
+      - name: LaunchAgent plist lint
+        run: |
+          python3 -c '
+          from pathlib import Path
+          t = Path("launchd/com.local.cloudstorage.mount.plist.template").read_text()
+          t = (t.replace("__TOOLKIT_ROOT__", "/tmp/cloudstore")
+                .replace("__HOME__", "/tmp/home")
+                .replace("__CONF_FILE__", "/tmp/cloudstore.conf")
+                .replace("__LOG_DIR__", "/tmp/logs"))
+          Path("/tmp/test-cloudstore.plist").write_text(t)
+          '
+          /usr/bin/plutil -lint /tmp/test-cloudstore.plist
+
+      - name: Secret & personal path scan
+        run: python3 scripts/scan-secrets.py
+
+      - name: Documentation validation
+        run: python3 scripts/validate-docs.py
+
+      - name: Python automation unit & integration tests
+        run: python3 scripts/test-python.py
+
+      - name: Isolated end-to-end tests
+        run: ./bin/cloudstore test
