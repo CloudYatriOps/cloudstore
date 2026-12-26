@@ -8,7 +8,7 @@ Set up `cloudstore` on any compatible Mac (Intel `x86_64` or Apple Silicon `arm6
 
 ## 2. Clone the Public Repository
 ```bash
-git clone https://github.com/kpstack/cloudstore.git
+git clone https://github.com/CloudYatriOps/cloudstore.git
 cd cloudstore
 ```
 

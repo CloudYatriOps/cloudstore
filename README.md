@@ -68,7 +68,7 @@ LaunchAgent          systemd user service
 ## Quick Start
 
 ```bash
-git clone https://github.com/kpstack/cloudstore.git
+git clone https://github.com/CloudYatriOps/cloudstore.git
 cd cloudstore
 
 # Run the cross-platform 11-step setup wizard
